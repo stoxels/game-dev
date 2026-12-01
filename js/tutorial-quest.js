@@ -19,6 +19,8 @@ import { saveHubState } from './hub/hub-save.js';
 import { addCurrency } from './hub/hub-drag-and-drop.js';
 import { addEssence } from './loot/loot-essences-stash.js';
 import { ESSENCE_DEFS } from './loot/loot-essences-defs.js';
+import { _essenceStash } from './loot/loot-essences.js';
+import { _currencyStash } from './loot/hub-currency-state.js';
 import { _resetQuizDamageBuff } from './combat/combat-quiz-buffs.js';
 import { _getAllEquippedItems } from './combat/combat-player-stats.js';
 import { _currencyDrops, _itemDrops, _lootDrops, _pickups } from './combat/combat-state.js';
@@ -222,6 +224,9 @@ const _tqChestClaimed = new Set();
 // Crafting lesson (after the chest): what the uniform looked like when the
 // orb / essence step began, so the step can tell when it was really used.
 let _tqCraftBaseline = null;
+// The crafting lesson's supplies (granted by the graduation chest).
+const TQ_CRAFT_ORB_ID = 'orb_transmutation';
+const TQ_CRAFT_ESSENCE_ID = 'essence_flat_health';
 // Puzzle-1 guided demos: while _tqGridLocked is true, EVERY grid click is
 // swallowed (checkSpecialIntercepts wrap) unless it matches the active demo
 // cell + button - the player can only interact when the Professor asks.
@@ -1378,11 +1383,15 @@ const TQ_TASKS = {
     chest_claimed: () => _tqChestAllClaimed,
     // Crafting lesson: the Awaken Core turned a white uniform piece green (or
     // no white piece is left to try it on), then the essence re-forged one.
+    // Using the orb / essence on ANY item (e.g. the sword) also counts, and so
+    // does having none left - otherwise a used-up orb would block the lesson.
     orb_used: () => _tqCraftBaseline !== null
         && (_tqStarterGearItems().filter((i) => i.rarity !== 'common').length > _tqCraftBaseline.nonCommon
-            || !_tqStarterGearItems().some((i) => i.rarity === 'common')),
+            || !_tqStarterGearItems().some((i) => i.rarity === 'common')
+            || _tqCraftSupplyUsed(_tqStashCount(_currencyStash, TQ_CRAFT_ORB_ID), _tqCraftBaseline.orbs)),
     essence_used: () => _tqCraftBaseline !== null
-        && (_tqModSignature() !== _tqCraftBaseline.signature || _tqStarterGearItems().length === 0),
+        && (_tqModSignature() !== _tqCraftBaseline.signature || _tqStarterGearItems().length === 0
+            || _tqCraftSupplyUsed(_tqStashCount(_essenceStash, TQ_CRAFT_ESSENCE_ID), _tqCraftBaseline.essences)),
 };
 
 // Steps per phase (see keys in translations-strings.js).
@@ -2567,8 +2576,8 @@ const TQ_CHEST_LOOT = [
     { kind: 'charm', skillId: 'usp_renewal', rank: 1, icon: '📜' },
     // Crafting lesson supplies: the weakest orb (common -> uncommon) and a
     // low-tier essence, used on the new uniform right after the chest.
-    { kind: 'currency', id: 'orb_transmutation' },
-    { kind: 'essence', id: 'essence_flat_health' },
+    { kind: 'currency', id: TQ_CRAFT_ORB_ID },
+    { kind: 'essence', id: TQ_CRAFT_ESSENCE_ID },
 ];
 // Treasure chest art (webp converted from the PNG the artist supplied).
 const TQ_CHEST_IMG = 'images/Tutorial/Treasure_Chest.webp';
@@ -2656,11 +2665,31 @@ function _tqModSignature() {
     return JSON.stringify(_tqStarterGearItems().map((it) => [it.rarity, (it.mods || []).length, it.name]));
 }
 
-// Remembers how the uniform looks right now (start of an orb / essence step).
+// How many of one currency / essence the player holds in a stash grid.
+function _tqStashCount(grid, id) {
+    let n = 0;
+    try {
+        (grid || []).forEach((row) => (row || []).forEach((cell) => {
+            if (cell && cell.id === id) n += (cell.count || 1);
+        }));
+    } catch (e) {}
+    return n;
+}
+
+// True when the crafting supply was spent since the step began, or the
+// player has none left to spend (then the lesson cannot be done anyway).
+function _tqCraftSupplyUsed(countNow, countAtStart) {
+    return countNow === 0 || countNow < countAtStart;
+}
+
+// Remembers how the uniform looks right now (start of an orb / essence step),
+// plus how many orbs and essences the player holds.
 function _tqSnapshotCraftBaseline() {
     _tqCraftBaseline = {
         nonCommon: _tqStarterGearItems().filter((i) => i.rarity !== 'common').length,
         signature: _tqModSignature(),
+        orbs: _tqStashCount(_currencyStash, TQ_CRAFT_ORB_ID),
+        essences: _tqStashCount(_essenceStash, TQ_CRAFT_ESSENCE_ID),
     };
 }
 
